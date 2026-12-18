@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台股 + 美股即時看盤系統</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            tvBg: '#0B0E14',
+            tvCard: '#131722',
+            tvBorder: '#1E222D',
+            tvHover: '#1A1F2E',
+            tvText: '#D1D4DC',
+            tvMuted: '#787B86',
+            tvUpRed: '#F23645',
+            tvDownGreen: '#089981',
+            tvAccent: '#2962FF',
+          },
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      background-color: #0B0E14;
+      color: #D1D4DC;
+      font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes flashRedGlow {
+      0% { background-color: rgba(242, 54, 69, 0.34); box-shadow: 0 0 14px rgba(242, 54, 69, 0.28); }
+      100% { background-color: transparent; box-shadow: none; }
+    }
+    @keyframes flashGreenGlow {
+      0% { background-color: rgba(8, 153, 129, 0.34); box-shadow: 0 0 14px rgba(8, 153, 129, 0.28); }
+      100% { background-color: transparent; box-shadow: none; }
+    }
+    .flash-red {
+      animation: flashRedGlow 0.65s ease-out forwards;
+      border-radius: 6px;
+    }
+    .flash-green {
+      animation: flashGreenGlow 0.65s ease-out forwards;
+      border-radius: 6px;
+    }
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0B0E14; }
+    ::-webkit-scrollbar-thumb { background: #262B38; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #363C4E; }
+  </style>
+</head>
+<body class="min-h-screen bg-tvBg text-tvText antialiased selection:bg-tvAccent/30">
+  <div class="max-w-[1480px] mx-auto px-3 sm:px-5 py-3 sm:py-4 flex flex-col gap-3 sm:gap-4 min-h-screen">
+
+    <!-- Top Status Bar -->
+    <header class="bg-tvCard border border-tvBorder rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand + Market Status Lights -->
+      <div class="flex flex-wrap items-center gap-3 sm:gap-5">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-tvAccent/15 border border-tvAccent/30 flex items-center justify-center text-tvAccent font-bold text-sm">
+            TV
+          </div>
+          <div>
+            <h1 class="text-sm sm:text-base font-semibold text-white tracking-tight leading-tight">台美股即時看盤</h1>
+            <p class="text-[11px] text-tvMuted leading-tight">TWSE MIS &amp; yfinance 即時報價</p>
+          </div>
+        </div>
+
+        <div class="h-6 w-px bg-tvBorder hidden sm:block"></div>
+
+        <!-- Market Status Pills -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div id="status-tw-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0E14] border border-tvBorder text-xs">
+            <span id="status-tw-dot" class="w-2 h-2 rounded-full bg-tvMuted"></span>
+            <span class="text-tvMuted">台股</span>
+            <span id="status-tw-label" class="font-medium text-tvText tabular-nums">--</span>
+          </div>
+          <div id="status-us-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0E14] border border-tvBorder text-xs">
+            <span id="status-us-dot" class="w-2 h-2 rounded-full bg-tvMuted"></span>
+            <span class="text-tvMuted">美股</span>
+            <span id="status-us-label" class="font-medium text-tvText tabular-nums">--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Search / Add + Refresh Controls -->
+      <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end">
+        <!-- Quick Add Form -->
+        <form id="add-form" class="flex items-center gap-1.5 flex-1 sm:flex-initial">
+          <div class="relative flex items-center bg-[#0B0E14] border border-tvBorder focus-within:border-tvAccent rounded-lg overflow-hidden transition-colors w-full sm:w-auto">
+            <select id="add-market-select" aria-label="市場別" class="bg-transparent text-xs text-tvMuted pl-2.5 pr-1 py-1.5 focus:outline-none border-r border-tvBorder cursor-pointer">
+              <option value="auto" class="bg-tvCard text-tvText">自動</option>
+              <option value="tw" class="bg-tvCard text-tvText">台股</option>
+              <option value="us" class="bg-tvCard text-tvText">美股</option>
+            </select>
+            <input
+              id="add-symbol-input"
+              type="text"
+              placeholder="輸入代碼 (如 2317 / TSLA)"
+              autocomplete="off"
+              class="bg-transparent text-xs sm:text-sm text-white placeholder-tvMuted px-2.5 py-1.5 w-full sm:w-56 focus:outline-none uppercase"
+            />
+          </div>
+          <button
+            id="add-submit-btn"
+            type="submit"
+            class="px-3 py-1.5 rounded-lg bg-tvAccent hover:bg-blue-600 active:scale-[0.98] text-white text-xs sm:text-sm font-medium transition-all whitespace-nowrap disabled:opacity-50"
+          >
+            + 新增
+          </button>
+        </form>
+
+        <!-- Auto Refresh & Manual Refresh -->
+        <div class="flex items-center gap-2.5">
+          <label class="flex items-center gap-2 cursor-pointer select-none px-2.5 py-1.5 rounded-lg bg-[#0B0E14] border border-tvBorder text-xs">
+            <input id="auto-refresh-toggle" type="checkbox" checked class="sr-only peer" />
+            <div class="w-7 h-4 bg-[#262B38] rounded-full peer peer-checked:bg-tvAccent relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-3 after:h-3 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-3"></div>
+            <span class="text-tvText whitespace-nowrap">自動 5s</span>
+          </label>
+
+          <button
+            id="manual-refresh-btn"
+            type="button"
+            title="立即更新報價"
+            class="p-1.5 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-tvHover border border-tvBorder text-xs text-tvText flex items-center gap-1.5 transition-colors"
+          >
+            <svg id="refresh-icon" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span class="hidden sm:inline">重整</span>
+          </button>
+
+          <div class="text-[11px] text-tvMuted tabular-nums whitespace-nowrap">
+            更新 <span id="last-updated-time" class="text-tvText font-medium">--:--:--</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Feedback Toast -->
+    <div id="toast-bar" class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-tvCard border border-tvBorder shadow-2xl text-xs sm:text-sm text-white flex items-center gap-2"></div>
+
+    <!-- Main 2-Column Workspace -->
+    <main class="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 flex-1">
+
+      <!-- Left: Watchlist Sidebar -->
+      <aside class="lg:col-span-4 xl:col-span-3 bg-tvCard border border-tvBorder rounded-xl flex flex-col overflow-hidden">
+        <!-- Tabs -->
+        <div class="flex items-center justify-between px-3 pt-3 pb-2 border-b border-tvBorder">
+          <div class="flex items-center gap-1.5 bg-[#0B0E14] p-1 rounded-lg border border-tvBorder">
+            <button
+              id="tab-tw"
+              type="button"
+              onclick="switchWatchlistTab('tw')"
+              class="px-3 py-1 rounded-md text-xs font-semibold transition-colors"
+            >
+              台股 <span id="count-tw" class="ml-1 text-[11px] opacity-75 tabular-nums">0</span>
+            </button>
+            <button
+              id="tab-us"
+              type="button"
+              onclick="switchWatchlistTab('us')"
+              class="px-3 py-1 rounded-md text-xs font-semibold transition-colors"
+            >
+              美股 <span id="count-us" class="ml-1 text-[11px] opacity-75 tabular-nums">0</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onclick="resetDefaultWatchlist()"
+            title="恢復預設自選股"
+            class="text-[11px] text-tvMuted hover:text-tvText px-2 py-1 rounded transition-colors"
+          >
+            恢復預設
+          </button>
+        </div>
+
+        <!-- Column Headers -->
+        <div class="grid grid-cols-12 px-3.5 py-2 text-[11px] text-tvMuted border-b border-tvBorder/60 select-none">
+          <div class="col-span-5">標的</div>
+          <div class="col-span-3 text-center">走勢</div>
+          <div class="col-span-4 text-right">現價 / 漲跌</div>
+        </div>
+
+        <!-- Watchlist Rows Container -->
+        <div id="watchlist-rows" class="divide-y divide-tvBorder/60 overflow-y-auto max-h-[360px] lg:max-h-[calc(100vh-220px)]">
+          <!-- Rows injected/updated in place without flicker -->
+        </div>
+      </aside>
+
+      <!-- Right: Main Detail + Interactive Chart -->
+      <section class="lg:col-span-8 xl:col-span-9 flex flex-col gap-3 sm:gap-4">
+
+        <!-- Hero Quote Header Card -->
+        <div class="bg-tvCard border border-tvBorder rounded-xl p-4 sm:p-5">
+          <div class="flex flex-col md:flex-row md:items-start justify-between gap-4">
+            <!-- Symbol + Big Price -->
+            <div>
+              <div class="flex flex-wrap items-center gap-2 mb-1.5">
+                <span id="hero-symbol" class="text-xl sm:text-2xl font-bold text-white tracking-tight">--</span>
+                <span id="hero-name" class="text-sm sm:text-base text-tvMuted font-medium">載入中...</span>
+                <span id="hero-exchange-badge" class="text-[11px] px-2 py-0.5 rounded bg-[#0B0E14] border border-tvBorder text-tvMuted">--</span>
+                <span id="hero-source-badge" class="text-[11px] px-2 py-0.5 rounded bg-tvAccent/10 border border-tvAccent/25 text-blue-300">--</span>
+              </div>
+
+              <div class="flex flex-wrap items-baseline gap-3 mt-2">
+                <span id="hero-price" class="text-3xl sm:text-4xl font-bold text-white tabular-nums px-1 -mx-1 transition-colors">--</span>
+                <span id="hero-change-amount" class="text-base sm:text-lg font-semibold tabular-nums">--</span>
+                <span id="hero-change-badge" class="text-xs sm:text-sm font-semibold px-2.5 py-0.5 rounded-full tabular-nums">--</span>
+              </div>
+
+              <!-- Extended Hours Pill (US Pre/Post market) -->
+              <div id="hero-extended-wrap" class="hidden mt-2 flex items-center gap-2 text-xs">
+                <span id="hero-extended-label" class="px-2 py-0.5 rounded bg-[#0B0E14] border border-tvBorder text-tvMuted font-medium">盤後</span>
+                <span id="hero-extended-price" class="text-white font-semibold tabular-nums">--</span>
+                <span id="hero-extended-change" class="font-medium tabular-nums">--</span>
+              </div>
+            </div>
+
+            <!-- OHLCV Strip -->
+            <div class="grid grid-cols-3 sm:grid-cols-5 gap-3 sm:gap-5 bg-[#0B0E14] border border-tvBorder rounded-xl px-4 py-3 text-xs">
+              <div>
+                <div class="text-tvMuted mb-0.5">開盤</div>
+                <div id="hero-open" class="text-white font-semibold tabular-nums">--</div>
+              </div>
+              <div>
+                <div class="text-tvMuted mb-0.5">最高</div>
+                <div id="hero-high" class="text-white font-semibold tabular-nums">--</div>
+              </div>
+              <div>
+                <div class="text-tvMuted mb-0.5">最低</div>
+                <div id="hero-low" class="text-white font-semibold tabular-nums">--</div>
+              </div>
+              <div>
+                <div class="text-tvMuted mb-0.5">昨收</div>
+                <div id="hero-prev" class="text-white font-semibold tabular-nums">--</div>
+              </div>
+              <div>
+                <div class="text-tvMuted mb-0.5">成交量</div>
+                <div id="hero-volume" class="text-white font-semibold tabular-nums">--</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Chart Card -->
+        <div class="bg-tvCard border border-tvBorder rounded-xl p-4 flex flex-col flex-1 min-h-[430px]">
+          <!-- Chart Toolbar + Hover OHLCV Legend -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-tvBorder">
+            <div class="flex items-center gap-1.5 bg-[#0B0E14] p-1 rounded-lg border border-tvBorder">
+              <button type="button" data-range="1d" onclick="switchChartRange('1d')" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition-colors">分時</button>
+              <button type="button" data-range="5d" onclick="switchChartRange('5d')" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition-colors">5日</button>
+              <button type="button" data-range="1mo" onclick="switchChartRange('1mo')" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition-colors">日K (1月)</button>
+              <button type="button" data-range="3mo" onclick="switchChartRange('3mo')" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition-colors">日K (3月)</button>
+            </div>
+
+            <div class="flex items-center gap-3 text-[11px] text-tvMuted">
+              <span id="chart-color-rule">台股：紅漲綠跌</span>
+              <span id="chart-quote-time" class="tabular-nums">報價時間：--</span>
+            </div>
+          </div>
+
+          <!-- Chart Container with Floating Crosshair Legend -->
+          <div class="relative flex-1 w-full min-h-[360px] mt-3">
+            <div id="chart-legend" class="absolute top-2 left-2 z-10 pointer-events-none bg-[#0B0E14]/80 backdrop-blur-sm border border-tvBorder/70 rounded-lg px-2.5 py-1.5 text-[11px] text-tvText tabular-nums flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>移動滑鼠查看數值</span>
+            </div>
+            <div id="chart-loading" class="hidden absolute inset-0 z-20 flex items-center justify-center bg-tvCard/60 backdrop-blur-[1px] text-xs text-tvMuted">
+              正在載入圖表資料...
+            </div>
+            <div id="tv-chart-container" class="w-full h-[380px] sm:h-[430px]"></div>
+          </div>
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'tw_us_stock_watchlist_v1';
+    const DEFAULT_WATCHLIST = {
+      tw: ['2330', '0050', '2454'],
+      us: ['NVDA', 'AAPL', 'MSFT', 'QQQ'],
+    };
+
+    const COLORS = {
+      upRed: '#F23645',
+      downGreen: '#089981',
+      neutral: '#787B86',
+      upRedBg: 'rgba(242, 54, 69, 0.14)',
+      downGreenBg: 'rgba(8, 153, 129, 0.14)',
+      neutralBg: 'rgba(120, 123, 134, 0.14)',
+    };
+
+    let state = {
+      watchlist: loadWatchlist(),
+      activeTab: 'tw',
+      selected: { market: 'tw', symbol: '2330' },
+      chartRange: '1d',
+      quotes: {},        // key: "tw:2330" -> quote object
+      prevPrices: {},    // key: "tw:2330" -> last displayed price
+      autoRefresh: true,
+      timerId: null,
+      isFetchingQuotes: false,
+      chartInstance: null,
+      mainSeries: null,
+      volumeSeries: null,
+      prevCloseLine: null,
+      lastChartData: null,
+    };
+
+    // Ensure selected stock exists in watchlist on startup
+    if (state.watchlist.tw.length > 0) {
+      state.selected = { market: 'tw', symbol: state.watchlist.tw[0] };
+      state.activeTab = 'tw';
+    } else if (state.watchlist.us.length > 0) {
+      state.selected = { market: 'us', symbol: state.watchlist.us[0] };
+      state.activeTab = 'us';
+    }
+
+    function loadWatchlist() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return structuredClone(DEFAULT_WATCHLIST);
+        const parsed = JSON.parse(raw);
+        const tw = Array.isArray(parsed.tw) ? [...new Set(parsed.tw.map(s => String(s).trim().toUpperCase()).filter(Boolean))] : [...DEFAULT_WATCHLIST.tw];
+        const us = Array.isArray(parsed.us) ? [...new Set(parsed.us.map(s => String(s).trim().toUpperCase()).filter(Boolean))] : [...DEFAULT_WATCHLIST.us];
+        return { tw, us };
+      } catch {
+        return structuredClone(DEFAULT_WATCHLIST);
+      }
+    }
+
+    function saveWatchlist() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.watchlist));
+    }
+
+    function resetDefaultWatchlist() {
+      state.watchlist = structuredClone(DEFAULT_WATCHLIST);
+      saveWatchlist();
+      if (!state.watchlist[state.selected.market].includes(state.selected.symbol)) {
+        state.selected = { market: 'tw', symbol: state.watchlist.tw[0] };
+      }
+      renderWatchlistSkeleton();
+      fetchAllQuotes(true);
+      loadChart(state.selected.market, state.selected.symbol, state.chartRange);
+      showToast('已恢復預設自選股清單', 'info');
+    }
+
+    function getDirectionStyle(market, change) {
+      const num = Number(change || 0);
+      if (num === 0) {
+        return { color: COLORS.neutral, bg: COLORS.neutralBg, flashClass: '' };
+      }
+      const isUp = num > 0;
+      if (market === 'tw') {
+        return isUp
+          ? { color: COLORS.upRed, bg: COLORS.upRedBg, flashClass: 'flash-red' }
+          : { color: COLORS.downGreen, bg: COLORS.downGreenBg, flashClass: 'flash-green' };
+      }
+      return isUp
+        ? { color: COLORS.downGreen, bg: COLORS.downGreenBg, flashClass: 'flash-green' }
+        : { color: COLORS.upRed, bg: COLORS.upRedBg, flashClass: 'flash-red' };
+    }
+
+    function formatPrice(val, market) {
+      if (val === null || val === undefined || Number.isNaN(Number(val))) return '--';
+      const n = Number(val);
+      const digits = market === 'us' ? 2 : (n < 100 ? 2 : (Number.isInteger(n) ? 1 : 2));
+      const formatted = n.toLocaleString('en-US', {
+        minimumFractionDigits: market === 'us' ? 2 : (n < 100 ? 2 : 0),
+        maximumFractionDigits: 2,
+      });
+      return market === 'us' ? `$${formatted}` : formatted;
+    }
+
+    function formatVolume(val, market) {
+      if (val === null || val === undefined || Number.isNaN(Number(val))) return '--';
+      const n = Number(val);
+      if (market === 'tw') {
+        return `${Math.round(n).toLocaleString('en-US')} 張`;
+      }
+      if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+      if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+      if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+      return `${n.toLocaleString('en-US')}`;
+    }
+
+    function formatSigned(val, pct = false) {
+      if (val === null || val === undefined || Number.isNaN(Number(val))) return '--';
+      const n = Number(val);
+      const sign = n > 0 ? '+' : '';
+      return pct ? `${sign}${n.toFixed(2)}%` : `${sign}${n.toFixed(2)}`;
+    }
+
+    function buildSparklineSvg(points, strokeColor) {
+      if (!Array.isArray(points) || points.length < 2) {
+        return `<svg viewBox="0 0 80 28" class="w-16 h-7"><line x1="2" y1="14" x2="78" y2="14" stroke="#2A2E39" stroke-width="1.5" stroke-dasharray="2 2"/></svg>`;
+      }
+      const w = 80, h = 28, pad = 3;
+      const min = Math.min(...points);
+      const max = Math.max(...points);
+      const span = max - min || 1;
+      const coords = points.map((v, idx) => {
+        const x = pad + (idx / (points.length - 1)) * (w - pad * 2);
+        const y = h - pad - ((v - min) / span) * (h - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      return `
+        <svg viewBox="0 0 ${w} ${h}" class="w-16 h-7 overflow-visible">
+          <polyline fill="none" stroke="${strokeColor}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(' ')}" />
+        </svg>
+      `;
+    }
+
+    function triggerFlash(el, flashClass) {
+      if (!el || !flashClass) return;
+      el.classList.remove('flash-red', 'flash-green');
+      void el.offsetWidth; // restart CSS animation cleanly
+      el.classList.add(flashClass);
+    }
+
+    function showToast(msg, type = 'info') {
+      const bar = document.getElementById('toast-bar');
+      bar.textContent = msg;
+      bar.className = `fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-tvCard border shadow-2xl text-xs sm:text-sm flex items-center gap-2 ${
+        type === 'error' ? 'border-tvUpRed/60 text-red-300' : 'border-tvBorder text-white'
+      }`;
+      bar.classList.remove('hidden');
+      clearTimeout(bar._hideTimer);
+      bar._hideTimer = setTimeout(() => bar.classList.add('hidden'), 3200);
+    }
+
+    function switchWatchlistTab(market) {
+      state.activeTab = market;
+      updateTabButtons();
+      renderWatchlistSkeleton();
+      updateWatchlistRowsDOM(false);
+    }
+
+    function updateTabButtons() {
+      const twBtn = document.getElementById('tab-tw');
+      const usBtn = document.getElementById('tab-us');
+      const activeCls = 'px-3 py-1 rounded-md text-xs font-semibold transition-colors bg-tvAccent text-white';
+      const inactiveCls = 'px-3 py-1 rounded-md text-xs font-semibold transition-colors text-tvMuted hover:text-white';
+      twBtn.className = state.activeTab === 'tw' ? activeCls : inactiveCls;
+      usBtn.className = state.activeTab === 'us' ? activeCls : inactiveCls;
+      document.getElementById('count-tw').textContent = state.watchlist.tw.length;
+      document.getElementById('count-us').textContent = state.watchlist.us.length;
+    }
+
+    function selectStock(market, symbol) {
+      state.selected = { market, symbol };
+      highlightSelectedRow();
+      updateHeroCard(false);
+      loadChart(market, symbol, state.chartRange);
+    }
+
+    function highlightSelectedRow() {
+      document.querySelectorAll('[data-row-key]').forEach(row => {
+        const key = row.getAttribute('data-row-key');
+        const active = key === `${state.selected.market}:${state.selected.symbol}`;
+        row.classList.toggle('bg-tvHover', active);
+        row.classList.toggle('border-l-2', active);
+        row.classList.toggle('border-l-tvAccent', active);
+      });
+    }
+
+    function removeTicker(event, market, symbol) {
+      event.stopPropagation();
+      state.watchlist[market] = state.watchlist[market].filter(s => s !== symbol);
+      saveWatchlist();
+      updateTabButtons();
+      if (state.selected.market === market && state.selected.symbol === symbol) {
+        const fallbackMarket = state.watchlist[market].length ? market : (market === 'tw' ? 'us' : 'tw');
+        if (state.watchlist[fallbackMarket].length) {
+          state.selected = { market: fallbackMarket, symbol: state.watchlist[fallbackMarket][0] };
+          updateHeroCard(false);
+          loadChart(state.selected.market, state.selected.symbol, state.chartRange);
+        }
+      }
+      renderWatchlistSkeleton();
+      updateWatchlistRowsDOM(false);
+    }
+
+    // Build stable DOM nodes once per list change so 5s updates never flicker
+    function renderWatchlistSkeleton() {
+      updateTabButtons();
+      const container = document.getElementById('watchlist-rows');
+      const market = state.activeTab;
+      const list = state.watchlist[market];
+      if (!list.length) {
+        container.innerHTML = `<div class="p-6 text-center text-xs text-tvMuted">尚無自選標的，請從上方輸入代碼新增</div>`;
+        return;
+      }
+
+      container.innerHTML = list.map(sym => {
+        const key = `${market}:${sym}`;
+        return `
+          <div
+            data-row-key="${key}"
+            onclick="selectStock('${market}', '${sym}')"
+            class="group grid grid-cols-12 items-center px-3.5 py-2.5 cursor-pointer hover:bg-tvHover/70 transition-colors"
+          >
+            <div class="col-span-5 min-w-0 pr-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm font-semibold text-white tracking-tight">${sym}</span>
+                <span data-field="ex" class="text-[10px] px-1 py-0.5 rounded bg-[#0B0E14] text-tvMuted border border-tvBorder/80 hidden"></span>
+              </div>
+              <div data-field="name" class="text-xs text-tvMuted truncate mt-0.5">${sym}</div>
+              <div data-field="ext" class="text-[10px] tabular-nums truncate mt-0.5 hidden"></div>
+            </div>
+            <div data-field="spark" class="col-span-3 flex justify-center items-center">
+              ${buildSparklineSvg([], COLORS.neutral)}
+            </div>
+            <div class="col-span-4 flex items-center justify-end gap-1.5">
+              <div class="text-right">
+                <div data-field="price" class="text-sm font-semibold text-white tabular-nums px-1 -mr-1">--</div>
+                <div class="mt-0.5 flex justify-end">
+                  <span data-field="badge" class="text-[11px] font-semibold px-1.5 py-0.5 rounded tabular-nums text-tvMuted bg-[#0B0E14]">--</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onclick="removeTicker(event, '${market}', '${sym}')"
+                title="移除 ${sym}"
+                class="opacity-40 group-hover:opacity-100 hover:text-tvUpRed text-tvMuted p-1 rounded transition-opacity"
+              >
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      highlightSelectedRow();
+    }
+
+    function updateWatchlistRowsDOM(allowFlash = true) {
+      const market = state.activeTab;
+      const list = state.watchlist[market];
+      for (const sym of list) {
+        const key = `${market}:${sym}`;
+        const row = document.querySelector(`[data-row-key="${key}"]`);
+        const q = state.quotes[key];
+        if (!row || !q) continue;
+
+        const nameEl = row.querySelector('[data-field="name"]');
+        const exEl = row.querySelector('[data-field="ex"]');
+        const extEl = row.querySelector('[data-field="ext"]');
+        const sparkEl = row.querySelector('[data-field="spark"]');
+        const priceEl = row.querySelector('[data-field="price"]');
+        const badgeEl = row.querySelector('[data-field="badge"]');
+
+        if (q.error) {
+          nameEl.textContent = q.error;
+          continue;
+        }
+
+        nameEl.textContent = q.name || sym;
+        if (market === 'tw' && q.exchange) {
+          exEl.textContent = q.exchange === 'otc' ? '上櫃' : '上市';
+          exEl.classList.remove('hidden');
+        } else {
+          exEl.classList.add('hidden');
+        }
+
+        const dir = getDirectionStyle(market, q.change);
+        const newPriceText = formatPrice(q.price, market);
+        const prevPrice = state.prevPrices[key];
+
+        if (priceEl.textContent !== newPriceText) {
+          priceEl.textContent = newPriceText;
+        }
+        if (allowFlash && prevPrice !== undefined && q.price !== null && Math.abs(q.price - prevPrice) > 1e-6) {
+          const tickDir = getDirectionStyle(market, q.price - prevPrice);
+          triggerFlash(priceEl, tickDir.flashClass);
+        }
+
+        badgeEl.textContent = formatSigned(q.change_pct, true);
+        badgeEl.style.color = dir.color;
+        badgeEl.style.backgroundColor = dir.bg;
+
+        if (market === 'us' && q.extended && q.extended.price != null) {
+          const extDir = getDirectionStyle('us', q.extended.change);
+          extEl.textContent = `${q.extended.label} ${formatPrice(q.extended.price, 'us')} (${formatSigned(q.extended.change_pct, true)})`;
+          extEl.style.color = extDir.color;
+          extEl.classList.remove('hidden');
+        } else {
+          extEl.classList.add('hidden');
+        }
+
+        const sparkSig = `${(q.sparkline || []).length}:${(q.sparkline || []).slice(-1)[0] || ''}:${dir.color}`;
+        if (sparkEl.getAttribute('data-sig') !== sparkSig) {
+          sparkEl.setAttribute('data-sig', sparkSig);
+          sparkEl.innerHTML = buildSparklineSvg(q.sparkline, dir.color);
+        }
+      }
+    }
+
+    function updateHeroCard(allowFlash = true) {
+      const { market, symbol } = state.selected;
+      const key = `${market}:${symbol}`;
+      const q = state.quotes[key];
+
+      document.getElementById('hero-symbol').textContent = symbol;
+      document.getElementById('chart-color-rule').textContent = market === 'tw' ? '台股：紅漲綠跌' : '美股：綠漲紅跌';
+
+      if (!q) {
+        document.getElementById('hero-name').textContent = '載入中...';
+        return;
+      }
+      if (q.error) {
+        document.getElementById('hero-name').textContent = q.error;
+        return;
+      }
+
+      document.getElementById('hero-name').textContent = q.name || symbol;
+      document.getElementById('hero-exchange-badge').textContent =
+        market === 'tw' ? (q.exchange === 'otc' ? 'TPEx 上櫃' : 'TWSE 上市') : (q.exchange || 'US');
+      document.getElementById('hero-source-badge').textContent = q.source || '--';
+      document.getElementById('chart-quote-time').textContent = `報價時間：${q.updated_at || '--'}`;
+
+      const priceEl = document.getElementById('hero-price');
+      const amtEl = document.getElementById('hero-change-amount');
+      const badgeEl = document.getElementById('hero-change-badge');
+
+      const dir = getDirectionStyle(market, q.change);
+      const prevHeroKey = `hero:${key}`;
+      const prevVal = state.prevPrices[prevHeroKey];
+
+      priceEl.textContent = formatPrice(q.price, market);
+      if (allowFlash && prevVal !== undefined && q.price !== null && Math.abs(q.price - prevVal) > 1e-6) {
+        const tickDir = getDirectionStyle(market, q.price - prevVal);
+        triggerFlash(priceEl, tickDir.flashClass);
+      }
+      state.prevPrices[prevHeroKey] = q.price;
+
+      amtEl.textContent = formatSigned(q.change, false);
+      amtEl.style.color = dir.color;
+
+      badgeEl.textContent = formatSigned(q.change_pct, true);
+      badgeEl.style.color = dir.color;
+      badgeEl.style.backgroundColor = dir.bg;
+
+      // Extended hours (US)
+      const extWrap = document.getElementById('hero-extended-wrap');
+      if (market === 'us' && q.extended && q.extended.price != null) {
+        const extDir = getDirectionStyle('us', q.extended.change);
+        document.getElementById('hero-extended-label').textContent = q.extended.label;
+        document.getElementById('hero-extended-price').textContent = formatPrice(q.extended.price, 'us');
+        const extChgEl = document.getElementById('hero-extended-change');
+        extChgEl.textContent = `${formatSigned(q.extended.change, false)} (${formatSigned(q.extended.change_pct, true)})`;
+        extChgEl.style.color = extDir.color;
+        extWrap.classList.remove('hidden');
+      } else {
+        extWrap.classList.add('hidden');
+      }
+
+      document.getElementById('hero-open').textContent = formatPrice(q.open, market);
+      document.getElementById('hero-high').textContent = formatPrice(q.high, market);
+      document.getElementById('hero-low').textContent = formatPrice(q.low, market);
+      document.getElementById('hero-prev').textContent = formatPrice(q.prev_close, market);
+      document.getElementById('hero-volume').textContent = formatVolume(q.volume, market);
+    }
+
+    function updateMarketStatusLights(ms) {
+      if (!ms) return;
+      const applyLight = (prefix, info) => {
+        const dot = document.getElementById(`status-${prefix}-dot`);
+        const label = document.getElementById(`status-${prefix}-label`);
+        label.textContent = info.label;
+        dot.classList.remove('bg-tvDownGreen', 'bg-amber-400', 'bg-tvMuted', 'animate-pulse');
+        if (info.status === 'OPEN') {
+          dot.classList.add('bg-tvDownGreen', 'animate-pulse');
+        } else if (info.status === 'PRE' || info.status === 'POST') {
+          dot.classList.add('bg-amber-400');
+        } else {
+          dot.classList.add('bg-tvMuted');
+        }
+      };
+      if (ms.tw) applyLight('tw', ms.tw);
+      if (ms.us) applyLight('us', ms.us);
+    }
+
+    async function fetchAllQuotes(isManual = false) {
+      if (state.isFetchingQuotes) return;
+      state.isFetchingQuotes = true;
+      const icon = document.getElementById('refresh-icon');
+      if (isManual) icon.classList.add('animate-spin');
+
+      try {
+        const twParam = encodeURIComponent(state.watchlist.tw.join(','));
+        const usParam = encodeURIComponent(state.watchlist.us.join(','));
+        const resp = await fetch(`/api/quotes?tw=${twParam}&us=${usParam}`);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+
+        const incoming = [...(data.tw || []), ...(data.us || [])];
+        for (const item of incoming) {
+          const key = `${item.market}:${item.symbol}`;
+          const prev = state.quotes[key]?.price;
+          if (prev !== undefined) state.prevPrices[key] = prev;
+          state.quotes[key] = item;
+        }
+
+        updateMarketStatusLights(data.market_status);
+        document.getElementById('last-updated-time').textContent = data.fetched_at || '--:--:--';
+        updateWatchlistRowsDOM(true);
+        updateHeroCard(true);
+
+        // Save latest prices after flash check
+        for (const item of incoming) {
+          const key = `${item.market}:${item.symbol}`;
+          if (item.price != null) state.prevPrices[key] = item.price;
+        }
+      } catch (err) {
+        console.error('Quote fetch error:', err);
+      } finally {
+        state.isFetchingQuotes = false;
+        icon.classList.remove('animate-spin');
+      }
+    }
+
+    // --- TradingView Lightweight Charts ---
+    function initChart() {
+      const container = document.getElementById('tv-chart-container');
+      const chart = LightweightCharts.createChart(container, {
+        layout: {
+          background: { type: 'solid', color: '#131722' },
+          textColor: '#787B86',
+          fontFamily: "'Inter', 'Noto Sans TC', sans-serif",
+        },
+        grid: {
+          vertLines: { color: '#1E222D' },
+          horzLines: { color: '#1E222D' },
+        },
+        crosshair: {
+          mode: LightweightCharts.CrosshairMode.Normal,
+          vertLine: { color: '#363C4E', labelBackgroundColor: '#2962FF' },
+          horzLine: { color: '#363C4E', labelBackgroundColor: '#2962FF' },
+        },
+        rightPriceScale: {
+          borderColor: '#1E222D',
+        },
+        timeScale: {
+          borderColor: '#1E222D',
+          timeVisible: true,
+          secondsVisible: false,
+        },
+      });
+
+      const ro = new ResizeObserver(entries => {
+        for (const entry of entries) {
+          const { width, height } = entry.contentRect;
+          if (width > 0 && height > 0) {
+            chart.applyOptions({ width, height });
+          }
+        }
+      });
+      ro.observe(container);
+
+      chart.subscribeCrosshairMove(param => {
+        updateChartLegend(param);
+      });
+
+      state.chartInstance = chart;
+    }
+
+    function formatChartTime(timeVal) {
+      if (typeof timeVal === 'string') return timeVal;
+      if (typeof timeVal === 'number') {
+        const d = new Date(timeVal * 1000);
+        const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(d.getUTCDate()).padStart(2, '0');
+        const hh = String(d.getUTCHours()).padStart(2, '0');
+        const min = String(d.getUTCMinutes()).padStart(2, '0');
+        return `${mm}/${dd} ${hh}:${min}`;
+      }
+      return '';
+    }
+
+    function updateChartLegend(param) {
+      const legend = document.getElementById('chart-legend');
+      const data = state.lastChartData;
+      if (!data) return;
+
+      const market = data.market;
+      const isCandles = data.mode === 'candles';
+      let item = null;
+      let vol = null;
+
+      if (param && param.time && state.mainSeries) {
+        item = param.seriesData.get(state.mainSeries);
+        if (state.volumeSeries) {
+          const vObj = param.seriesData.get(state.volumeSeries);
+          if (vObj) vol = vObj.value;
+        }
+      }
+
+      if (!item) {
+        if (isCandles && data.candles?.length) {
+          const last = data.candles[data.candles.length - 1];
+          item = last;
+          vol = last.volume;
+        } else if (!isCandles && data.points?.length) {
+          const last = data.points[data.points.length - 1];
+          item = last;
+          vol = last.volume;
+        }
+      }
+
+      if (!item) {
+        legend.innerHTML = `<span class="text-tvMuted">暫無走勢資料</span>`;
+        return;
+      }
+
+      const timeStr = formatChartTime(param?.time || item.time);
+      if (isCandles) {
+        const chg = item.close - item.open;
+        const dir = getDirectionStyle(market, chg);
+        legend.innerHTML = `
+          <span class="text-tvMuted">${timeStr}</span>
+          <span>開 <b class="text-white">${formatPrice(item.open, market)}</b></span>
+          <span>高 <b class="text-white">${formatPrice(item.high, market)}</b></span>
+          <span>低 <b class="text-white">${formatPrice(item.low, market)}</b></span>
+          <span>收 <b style="color:${dir.color}">${formatPrice(item.close, market)}</b></span>
+          ${vol != null ? `<span>量 <b class="text-white">${formatVolume(vol, market)}</b></span>` : ''}
+        `;
+      } else {
+        const val = item.value ?? item.close;
+        const prev = data.prev_close;
+        const diff = prev ? val - prev : 0;
+        const diffPct = prev ? (diff / prev) * 100 : 0;
+        const dir = getDirectionStyle(market, diff);
+        legend.innerHTML = `
+          <span class="text-tvMuted">${timeStr}</span>
+          <span>價格 <b class="text-white">${formatPrice(val, market)}</b></span>
+          ${prev ? `<span style="color:${dir.color}">${formatSigned(diff, false)} (${formatSigned(diffPct, true)})</span>` : ''}
+          ${vol ? `<span>量 <b class="text-white">${formatVolume(vol, market)}</b></span>` : ''}
+        `;
+      }
+    }
+
+    function updateRangeButtons() {
+      document.querySelectorAll('.range-btn').forEach(btn => {
+        const active = btn.getAttribute('data-range') === state.chartRange;
+        btn.className = active
+          ? 'range-btn px-3 py-1 rounded-md text-xs font-semibold transition-colors bg-tvAccent text-white'
+          : 'range-btn px-3 py-1 rounded-md text-xs font-medium transition-colors text-tvMuted hover:text-white';
+      });
+    }
+
+    function switchChartRange(range) {
+      state.chartRange = range;
+      updateRangeButtons();
+      loadChart(state.selected.market, state.selected.symbol, range);
+    }
+
+    async function loadChart(market, symbol, range) {
+      updateRangeButtons();
+      const loadingEl = document.getElementById('chart-loading');
+      loadingEl.classList.remove('hidden');
+
+      try {
+        const resp = await fetch(`/api/chart/${market}/${encodeURIComponent(symbol)}?range=${range}`);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+
+        // Ignore stale response if user already switched stock/range
+        if (state.selected.market !== market || state.selected.symbol !== symbol || state.chartRange !== range) {
+          return;
+        }
+
+        state.lastChartData = data;
+        const chart = state.chartInstance;
+        if (state.mainSeries) {
+          chart.removeSeries(state.mainSeries);
+          state.mainSeries = null;
+        }
+        if (state.volumeSeries) {
+          chart.removeSeries(state.volumeSeries);
+          state.volumeSeries = null;
+        }
+
+        const upColor = market === 'tw' ? COLORS.upRed : COLORS.downGreen;
+        const downColor = market === 'tw' ? COLORS.downGreen : COLORS.upRed;
+
+        if (data.mode === 'candles' && Array.isArray(data.candles) && data.candles.length) {
+          chart.applyOptions({ timeScale: { timeVisible: false } });
+          const candleSeries = chart.addCandlestickSeries({
+            upColor,
+            downColor,
+            borderUpColor: upColor,
+            borderDownColor: downColor,
+            wickUpColor: upColor,
+            wickDownColor: downColor,
+          });
+          candleSeries.setData(data.candles);
+          state.mainSeries = candleSeries;
+
+          const volSeries = chart.addHistogramSeries({
+            priceFormat: { type: 'volume' },
+            priceScaleId: '',
+            lastValueVisible: false,
+            priceLineVisible: false,
+          });
+          volSeries.priceScale().applyOptions({
+            scaleMargins: { top: 0.82, bottom: 0 },
+          });
+          volSeries.setData(
+            data.candles.map(c => ({
+              time: c.time,
+              value: c.volume || 0,
+              color: c.close >= c.open
+                ? (market === 'tw' ? 'rgba(242,54,69,0.35)' : 'rgba(8,153,129,0.35)')
+                : (market === 'tw' ? 'rgba(8,153,129,0.35)' : 'rgba(242,54,69,0.35)'),
+            }))
+          );
+          state.volumeSeries = volSeries;
+        } else if (Array.isArray(data.points) && data.points.length) {
+          chart.applyOptions({ timeScale: { timeVisible: true, secondsVisible: false } });
+          const pts = data.points;
+          const lastVal = pts[pts.length - 1].value;
+          const refVal = data.prev_close || pts[0].value;
+          const isUp = lastVal >= refVal;
+          const lineColor = isUp ? upColor : downColor;
+          const topFill = isUp
+            ? (market === 'tw' ? 'rgba(242, 54, 69, 0.28)' : 'rgba(8, 153, 129, 0.28)')
+            : (market === 'tw' ? 'rgba(8, 153, 129, 0.28)' : 'rgba(242, 54, 69, 0.28)');
+
+          const areaSeries = chart.addAreaSeries({
+            lineColor,
+            topColor: topFill,
+            bottomColor: 'rgba(19, 23, 34, 0.0)',
+            lineWidth: 2,
+          });
+          areaSeries.setData(pts.map(p => ({ time: p.time, value: p.value })));
+          if (data.prev_close) {
+            areaSeries.createPriceLine({
+              price: data.prev_close,
+              color: '#5D606B',
+              lineWidth: 1,
+              lineStyle: LightweightCharts.LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: '昨收',
+            });
+          }
+          state.mainSeries = areaSeries;
+
+          const volSeries = chart.addHistogramSeries({
+            priceFormat: { type: 'volume' },
+            priceScaleId: '',
+            lastValueVisible: false,
+            priceLineVisible: false,
+          });
+          volSeries.priceScale().applyOptions({
+            scaleMargins: { top: 0.84, bottom: 0 },
+          });
+          volSeries.setData(
+            pts.map((p, idx) => {
+              const prevV = idx > 0 ? pts[idx - 1].value : refVal;
+              const barUp = p.value >= prevV;
+              return {
+                time: p.time,
+                value: p.volume || 0,
+                color: barUp
+                  ? (market === 'tw' ? 'rgba(242,54,69,0.28)' : 'rgba(8,153,129,0.28)')
+                  : (market === 'tw' ? 'rgba(8,153,129,0.28)' : 'rgba(242,54,69,0.28)'),
+              };
+            })
+          );
+          state.volumeSeries = volSeries;
+        }
+
+        chart.timeScale().fitContent();
+        updateChartLegend(null);
+      } catch (err) {
+        console.error('Chart fetch error:', err);
+      } finally {
+        loadingEl.classList.add('hidden');
+      }
+    }
+
+    // --- Add Stock Form ---
+    document.getElementById('add-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const input = document.getElementById('add-symbol-input');
+      const marketSelect = document.getElementById('add-market-select');
+      const btn = document.getElementById('add-submit-btn');
+
+      let raw = input.value.trim().toUpperCase();
+      if (!raw) return;
+
+      let market = marketSelect.value;
+      if (market === 'auto') {
+        if (raw.endsWith('.TW') || raw.endsWith('.TWO') || /^\d+[A-Z]?$/.test(raw)) {
+          market = 'tw';
+        } else {
+          market = 'us';
+        }
+      }
+
+      const cleanSym = market === 'tw' ? raw.replace(/\.TWO?$/, '') : raw;
+      if (state.watchlist[market].includes(cleanSym)) {
+        state.activeTab = market;
+        renderWatchlistSkeleton();
+        updateWatchlistRowsDOM(false);
+        selectStock(market, cleanSym);
+        input.value = '';
+        showToast(`${cleanSym} 已在自選股清單中`, 'info');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '驗證中...';
+      try {
+        const resp = await fetch(`/api/validate?market=${market}&symbol=${encodeURIComponent(raw)}`);
+        const res = await resp.json();
+        if (!resp.ok || !res.ok) {
+          showToast(res.error || `找不到 ${raw}`, 'error');
+          return;
+        }
+        const quote = res.quote;
+        const sym = quote.symbol;
+        state.watchlist[market].unshift(sym);
+        saveWatchlist();
+        state.quotes[`${market}:${sym}`] = quote;
+        state.prevPrices[`${market}:${sym}`] = quote.price;
+        state.activeTab = market;
+        renderWatchlistSkeleton();
+        updateWatchlistRowsDOM(false);
+        selectStock(market, sym);
+        input.value = '';
+        showToast(`已新增 ${sym} (${quote.name})`, 'info');
+      } catch (err) {
+        showToast('新增失敗，請稍後再試', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '+ 新增';
+      }
+    });
+
+    // --- Auto Refresh Controls ---
+    function startAutoRefresh() {
+      stopAutoRefresh();
+      if (!state.autoRefresh) return;
+      state.timerId = setInterval(() => {
+        if (!document.hidden) fetchAllQuotes(false);
+      }, 5000);
+    }
+
+    function stopAutoRefresh() {
+      if (state.timerId) {
+        clearInterval(state.timerId);
+        state.timerId = null;
+      }
+    }
+
+    document.getElementById('auto-refresh-toggle').addEventListener('change', e => {
+      state.autoRefresh = e.target.checked;
+      if (state.autoRefresh) {
+        fetchAllQuotes(false);
+        startAutoRefresh();
+      } else {
+        stopAutoRefresh();
+      }
+    });
+
+    document.getElementById('manual-refresh-btn').addEventListener('click', () => {
+      fetchAllQuotes(true);
+      loadChart(state.selected.market, state.selected.symbol, state.chartRange);
+    });
+
+    // Boot
+    initChart();
+    renderWatchlistSkeleton();
+    fetchAllQuotes(false);
+    loadChart(state.selected.market, state.selected.symbol, state.chartRange);
+    startAutoRefresh();
+  </script>
+</body>
+</html>
